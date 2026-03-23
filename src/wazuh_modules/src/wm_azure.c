@@ -31,6 +31,7 @@ static void wm_integrations_parse_output(char * const output); // Parse script l
 static void wm_azure_log_analytics(wm_azure_api_t *log_analytics);      // Run log analytics queries
 static void wm_azure_graphs(wm_azure_api_t *graph);                     // Run graph queries
 static void wm_azure_storage(wm_azure_storage_t *storage);              // Run storage queries
+static void wm_azure_table(wm_azure_table_t *table);                    // Run table queries
 cJSON *wm_azure_dump(const wm_azure_t *azure);                          // Dump configuration to a JSON structure
 
 //  Azure module context definition
@@ -51,6 +52,7 @@ void* wm_azure_main(wm_azure_t *azure_config) {
 
     wm_azure_api_t *curr_api = NULL;
     wm_azure_storage_t *curr_storage = NULL;
+    wm_azure_table_t *curr_table = NULL;
     char msg[OS_SIZE_6144];
     char * timestamp = NULL;
 
@@ -96,6 +98,12 @@ void* wm_azure_main(wm_azure_t *azure_config) {
             mtinfo(WM_AZURE_LOGTAG, "Starting Storage log collection for '%s'.", curr_storage->tag);
             wm_azure_storage(curr_storage);
             mtinfo(WM_AZURE_LOGTAG, "Finished Storage log collection for '%s'.", curr_storage->tag);
+        }
+
+        for (curr_table = azure_config->table; curr_table; curr_table = curr_table->next) {
+            mtinfo(WM_AZURE_LOGTAG, "Starting Table log collection for '%s'.", curr_table->tag);
+            wm_azure_table(curr_table);
+            mtinfo(WM_AZURE_LOGTAG, "Finished Table log collection for '%s'.", curr_table->tag);
         }
 
         snprintf(msg, OS_SIZE_6144, "Ending Azure-logs scan.");
@@ -380,6 +388,87 @@ void wm_azure_storage(wm_azure_storage_t *storage) {
     }
 }
 
+void wm_azure_table(wm_azure_table_t *table) {
+
+    char query[OS_SIZE_1024];
+    int status;
+    unsigned int timeout;
+
+    char * command = NULL;
+    char * output = NULL;
+
+    // Create argument list
+    mtdebug2(WM_AZURE_LOGTAG, "Creating argument list.");
+
+    char * script = NULL;
+    os_calloc(PATH_MAX, sizeof(char), script);
+    snprintf(script, PATH_MAX, "%s", WM_AZURE_SCRIPT_PATH);
+    wm_strcat(&command, script, '\0');
+    os_free(script);
+    wm_strcat(&command, "--table", ' ');
+
+    if (table->auth_path) {
+        wm_strcat(&command, "--table_auth_path", ' ');
+        wm_strcat(&command, table->auth_path, ' ');
+    } else if (table->sas_url) {
+        wm_strcat(&command, "--table_sas_url", ' ');
+        wm_strcat(&command, table->sas_url, ' ');
+    }
+
+    wm_strcat(&command, "--table_name", ' ');
+    snprintf(query, OS_SIZE_1024 - 1, "\"%s\"", table->table_name);
+    wm_strcat(&command, query, ' ');
+
+    wm_strcat(&command, "--table_tag", ' ');
+    wm_strcat(&command, table->tag, ' ');
+
+    if (table->query) {
+        wm_strcat(&command, "--table_query", ' ');
+        snprintf(query, OS_SIZE_1024 - 1, "\"%s\"", table->query);
+        wm_strcat(&command, query, ' ');
+    }
+
+    if (table->time_offset) {
+        wm_strcat(&command, "--table_time_offset", ' ');
+        wm_strcat(&command, table->time_offset, ' ');
+    }
+
+    if (isDebug()) {
+        char *int_to_string;
+        os_malloc(OS_SIZE_1024, int_to_string);
+        sprintf(int_to_string, "%d", isDebug());
+        wm_strcat(&command, "--debug", ' ');
+        wm_strcat(&command, int_to_string, ' ');
+        os_free(int_to_string);
+    }
+
+    // Check timeout defined
+    if (table->timeout)
+        timeout = table->timeout;
+    else
+        timeout = default_timeout;
+
+    // Run script
+    mtdebug1(WM_AZURE_LOGTAG, "Launching command: %s", command);
+    switch (wm_exec(command, &output, &status, timeout, NULL)) {
+        case 0:
+            wm_integrations_parse_output(output);
+            break;
+        case WM_ERROR_TIMEOUT:
+            mterror(WM_AZURE_LOGTAG, "Timeout expired at request '%s'.", table->tag);
+            break;
+        default:
+            mterror(WM_AZURE_LOGTAG, "Internal error. Exiting...");
+            os_free(command);
+            pthread_exit(NULL);
+    }
+
+    mtinfo(WM_AZURE_LOGTAG, "Finished Table log collection for table '%s'.", table->table_name);
+
+    os_free(command);
+    os_free(output);
+}
+
 // Setup module
 
 void wm_azure_setup(wm_azure_t *_azure_config) {
@@ -419,8 +508,8 @@ void wm_azure_check() {
 
     // Check if necessary configuration is defined
 
-    if (!azure_config->api_config && !azure_config->storage) {
-        mtwarn(WM_AZURE_LOGTAG, "No API (log_analytics, graph or storage) defined. Exiting...");
+    if (!azure_config->api_config && !azure_config->storage && !azure_config->table) {
+        mtwarn(WM_AZURE_LOGTAG, "No API (log_analytics, graph, storage or table) defined. Exiting...");
         pthread_exit(NULL);
     }
 
@@ -444,6 +533,8 @@ void wm_azure_destroy(wm_azure_t *azure_config) {
     wm_azure_api_t *next_api = NULL;
     wm_azure_storage_t *curr_storage = NULL;
     wm_azure_storage_t *next_storage = NULL;
+    wm_azure_table_t *curr_table = NULL;
+    wm_azure_table_t *next_table = NULL;
 
     for (curr_api = azure_config->api_config; curr_api; curr_api = next_api) {
 
@@ -503,6 +594,23 @@ void wm_azure_destroy(wm_azure_t *azure_config) {
         free(curr_storage);
     }
 
+    for (curr_table = azure_config->table; curr_table; curr_table = next_table) {
+
+        next_table = curr_table->next;
+        if (curr_table->sas_url)
+            free(curr_table->sas_url);
+        if (curr_table->auth_path)
+            free(curr_table->auth_path);
+        free(curr_table->tag);
+        free(curr_table->table_name);
+        if (curr_table->query)
+            free(curr_table->query);
+        if (curr_table->time_offset)
+            free(curr_table->time_offset);
+
+        free(curr_table);
+    }
+
     free(azure_config);
     w_free_expression(azure_script_log_regex);
 }
@@ -520,10 +628,11 @@ cJSON *wm_azure_dump(const wm_azure_t * azure) {
     sched_scan_dump(&(azure->scan_config), wm_azure);
     cJSON_AddNumberToObject(wm_azure,"timeout",azure->timeout);
 
-    if (azure->api_config || azure->storage) {
+    if (azure->api_config || azure->storage || azure->table) {
         cJSON *content = cJSON_CreateArray();
         wm_azure_api_t * api_config;
         wm_azure_storage_t * storage_conf;
+        wm_azure_table_t * table_conf;
         for (api_config = azure->api_config; api_config; api_config = api_config->next) {
             cJSON *api = cJSON_CreateObject();
             if (api_config->type == LOG_ANALYTICS) cJSON_AddStringToObject(api, "type", "log_analytics"); else cJSON_AddStringToObject(api, "type", "graph");
@@ -567,6 +676,18 @@ cJSON *wm_azure_dump(const wm_azure_t * azure) {
                 }
             }
             cJSON_AddItemToArray(content, storage);
+        }
+        for (table_conf = azure->table; table_conf; table_conf = table_conf->next) {
+            cJSON *table = cJSON_CreateObject();
+            cJSON_AddStringToObject(table, "type", "table");
+            cJSON_AddStringToObject(table, "tag", table_conf->tag);
+            cJSON_AddStringToObject(table, "table_name", table_conf->table_name);
+            if (table_conf->sas_url) cJSON_AddStringToObject(table, "sas_url", table_conf->sas_url);
+            if (table_conf->auth_path) cJSON_AddStringToObject(table, "auth_path", table_conf->auth_path);
+            if (table_conf->query) cJSON_AddStringToObject(table, "query", table_conf->query);
+            if (table_conf->time_offset) cJSON_AddStringToObject(table, "time_offset", table_conf->time_offset);
+            if (table_conf->timeout) cJSON_AddNumberToObject(table, "timeout", table_conf->timeout);
+            cJSON_AddItemToArray(content, table);
         }
         cJSON_AddItemToObject(wm_azure, "content", content);
     }

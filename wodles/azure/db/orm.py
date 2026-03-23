@@ -24,7 +24,7 @@ DATABASE_NAME = 'azure.db'
 database_path = join(MODULE_ROOT_DIR, DATABASE_NAME)
 LAST_DATES_NAME = 'last_dates.json'
 last_dates_path = join(MODULE_ROOT_DIR, LAST_DATES_NAME)
-last_dates_default_contents = {'log_analytics': {}, 'graph': {}, 'storage': {}}
+last_dates_default_contents = {'log_analytics': {}, 'graph': {}, 'storage': {}, 'table': {}}
 
 LAST_DATES_MAX_FIELD_NAME = 'max'
 LAST_DATES_MIN_FIELD_NAME = 'min'
@@ -59,6 +59,11 @@ class LogAnalytics(AzureTable, Base):
 
 class Storage(AzureTable, Base):
     __tablename__ = 'storage'
+    __table_args__ = (UniqueConstraint('md5', name='md5_restriction'),)
+
+
+class StorageTable(AzureTable, Base):
+    __tablename__ = 'table'
     __table_args__ = (UniqueConstraint('md5', name='md5_restriction'),)
 
 
@@ -158,7 +163,7 @@ def migrate_from_last_dates_file():
     logging.info('Migration from an old last_dates file is necessary. ')
     last_dates_content = load_dates_json()
     keys = last_dates_content.keys()
-    for service in [Graph, LogAnalytics, Storage]:
+    for service in [Graph, LogAnalytics, Storage, StorageTable]:
         if service.__tablename__ in keys:
             for md5_hash in last_dates_content[service.__tablename__].keys():
                 min_value = last_dates_content[service.__tablename__][md5_hash][LAST_DATES_MIN_FIELD_NAME]

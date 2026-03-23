@@ -2,11 +2,12 @@
 
 ## Introduction
 
-The Wazuh Azure module retrieves logs from Microsoft Azure services and forwards them for analysis. The module supports three data sources:
+The Wazuh Azure module retrieves logs from Microsoft Azure services and forwards them for analysis. The module supports four data sources:
 
 - **Log Analytics**: Queries Azure Log Analytics workspaces using Kusto Query Language (KQL).
 - **Microsoft Graph**: Retrieves directory and security data from the Microsoft Graph API.
 - **Azure Storage**: Reads logs from Azure Blob Storage containers.
+- **Table Storage**: Consumes entities from Azure Storage Tables via SAS URL authentication.
 
 The module runs as a Wazuh wodle on the Wazuh agent. It invokes the `wodles/azure/azure-logs` Python script to connect to Azure services.
 
@@ -119,6 +120,51 @@ The Azure module is configured inside the `<ossec_config>` block of the Wazuh ag
 | `time_offset` | No | — | Time range for blob selection (for example, `1h`, `1d`). |
 | `timeout` | No | `3600` | Maximum execution time in seconds for the container scan. |
 
+### Azure Table Storage configuration
+
+```xml
+  <wodle name="azure-logs">
+    <disabled>no</disabled>
+    <run_on_start>yes</run_on_start>
+    <interval>1h</interval>
+    <table>
+      <sas_url>https://myaccount.table.core.windows.net/SecurityEvents?sv=2021-12-02&amp;tn=SecurityEvents&amp;sp=r&amp;sig=...</sas_url>
+      <name>SecurityEvents</name>
+      <tag>azure-security-table</tag>
+      <query>PartitionKey eq 'SecurityLog'</query>
+      <time_offset>1d</time_offset>
+    </table>
+  </wodle>
+```
+
+Alternatively, use an authentication file instead of an inline SAS URL:
+
+```xml
+  <wodle name="azure-logs">
+    <disabled>no</disabled>
+    <run_on_start>yes</run_on_start>
+    <interval>1h</interval>
+    <table>
+      <auth_path>/var/ossec/etc/azure_table_auth.txt</auth_path>
+      <name>SecurityEvents</name>
+      <tag>azure-security-table</tag>
+      <time_offset>1h</time_offset>
+    </table>
+  </wodle>
+```
+
+#### Table Storage options
+
+| Option | Required | Default | Description |
+|--------|:--------:|---------|-------------|
+| `sas_url` | No | — | SAS URL granting read access to the Azure Storage Table. Either `sas_url` or `auth_path` must be provided. |
+| `auth_path` | No | — | Path to a text file containing the SAS URL (format: `sas_url = <value>`). Either `sas_url` or `auth_path` must be provided. |
+| `name` | Yes | — | Name of the Azure Storage Table to query. |
+| `tag` | No | — | Custom tag added to generated alerts for identification. |
+| `query` | No | — | OData filter expression for server-side entity filtering (for example, `PartitionKey eq 'logs'`). |
+| `time_offset` | No | — | Time range for the query (for example, `1h`, `1d`). |
+| `timeout` | No | `3600` | Maximum execution time in seconds for the table query. |
+
 ## Azure AD application setup
 
 ### Register an application
@@ -150,6 +196,11 @@ For Storage:
   "account_name": "YOUR_STORAGE_ACCOUNT_NAME",
   "account_key": "YOUR_STORAGE_ACCOUNT_KEY"
 }
+```
+
+For Table Storage (plain text file):
+```
+sas_url = https://myaccount.table.core.windows.net/SecurityEvents?sv=2021-12-02&tn=SecurityEvents&sp=r&sig=...
 ```
 
 ## Verify the integration

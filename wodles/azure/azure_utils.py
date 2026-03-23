@@ -65,6 +65,12 @@ def get_script_arguments():
         required=False,
         help='Activates Storage API call.',
     )
+    group.add_argument(
+        '--table',
+        action='store_true',
+        required=False,
+        help='Activates Table Storage API call.',
+    )
 
     # Log Analytics arguments #
     parser.add_argument(
@@ -206,6 +212,50 @@ def get_script_arguments():
         required=False,
     )
 
+    # Table Storage arguments #
+    parser.add_argument(
+        '--table_sas_url',
+        metavar='url',
+        type=str,
+        required=False,
+        help='SAS URL for Table Storage access.',
+    )
+    parser.add_argument(
+        '--table_auth_path',
+        metavar='filepath',
+        type=str,
+        required=False,
+        help='Path of the file containing the SAS URL for authentication.',
+    )
+    parser.add_argument(
+        '--table_name',
+        metavar='name',
+        type=arg_valid_container_name,
+        required=False,
+        help='Name of the Azure Storage table.',
+    )
+    parser.add_argument(
+        '--table_query',
+        metavar='query',
+        type=str,
+        required=False,
+        help='OData filter query for the table.',
+    )
+    parser.add_argument(
+        '--table_tag',
+        metavar='tag',
+        type=str,
+        required=False,
+        help='Tag that is added to each table entity event.',
+    )
+    parser.add_argument(
+        '--table_time_offset',
+        metavar='time',
+        type=str,
+        required=False,
+        help='Time range for the request.',
+    )
+
     # General parameters #
     parser.add_argument(
         '--reparse',
@@ -284,6 +334,50 @@ def read_auth_file(auth_path: str, fields: tuple):
         logging.error(
             'The authentication file format is not valid. '
             'Make sure that it is composed of only 2 lines with "field = value" format.'
+        )
+        sys.exit(1)
+    except OSError as e:
+        logging.error(f'The authentication file could not be opened: {e}')
+        sys.exit(1)
+
+
+def read_auth_file_single(auth_path: str, field: str):
+    """Read a single field from the authentication file in 'field = value' format.
+
+    Parameters
+    ----------
+    auth_path : str
+        Path to the authentication file.
+    field : str
+        The field name expected to be in the authentication file.
+
+    Returns
+    -------
+    str
+        The field value for the requested authentication field.
+    """
+    credentials = {}
+    try:
+        with open(auth_path, 'r') as auth_file:
+            for line in auth_file:
+                parts = line.replace('\n', '').split('=', maxsplit=1)
+                if len(parts) != 2:
+                    continue
+                key = parts[0].strip()
+                value = parts[1].strip()
+                if not value:
+                    continue
+                credentials[key] = value
+        if field not in credentials:
+            logging.error(
+                f'The authentication file does not contain the expected "{field}" field.'
+            )
+            sys.exit(1)
+        return credentials[field]
+    except ValueError:
+        logging.error(
+            'The authentication file format is not valid. '
+            'Make sure that it contains a line with "field = value" format.'
         )
         sys.exit(1)
     except OSError as e:

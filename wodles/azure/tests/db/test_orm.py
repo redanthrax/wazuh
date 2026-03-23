@@ -46,7 +46,7 @@ def teardown_db():
     'expected_table_names, expected_columns',
     [
         (
-            ['graph', 'log_analytics', 'storage'],
+            ['graph', 'log_analytics', 'storage', 'table'],
             ['md5', 'query', 'min_processed_date', 'max_processed_date'],
         )
     ],

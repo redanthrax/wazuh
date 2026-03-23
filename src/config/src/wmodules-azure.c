@@ -19,6 +19,7 @@ static const char *XML_DISABLED = "disabled";
 static const char *XML_LOG_ANALYTICS = "log_analytics";
 static const char *XML_GRAPH = "graph";
 static const char *XML_STORAGE = "storage";
+static const char *XML_TABLE = "table";
 
 static const char *XML_APP_ID = "application_id";
 static const char *XML_APP_KEY = "application_key";
@@ -34,6 +35,8 @@ static const char *XML_CONTAINER_NAME = "name";
 static const char *XML_CONTAINER_BLOBS = "blobs";
 static const char *XML_CONTAINER_TYPE="content_type";
 static const char *XML_PATH = "path";
+static const char *XML_SAS_URL = "sas_url";
+static const char *XML_TABLE_NAME = "name";
 
 static const char *XML_REQUEST_QUERY = "query";
 static const char *XML_TIME_OFFSET = "time_offset";
@@ -43,11 +46,13 @@ static int wm_azure_api_read(const OS_XML *xml, XML_NODE nodes, wm_azure_api_t *
 static int wm_azure_request_read(XML_NODE nodes, wm_azure_request_t * request, unsigned int type);
 static int wm_azure_storage_read(const OS_XML *xml, XML_NODE nodes, wm_azure_storage_t * storage);
 static int wm_azure_container_read(XML_NODE nodes, wm_azure_container_t * container);
+static int wm_azure_table_read(XML_NODE nodes, wm_azure_table_t * table_config);
 
 static void wm_clean_api(wm_azure_api_t * api_config);
 static void wm_clean_request(wm_azure_request_t * request);
 static void wm_clean_storage(wm_azure_storage_t * storage);
 static void wm_clean_container(wm_azure_container_t * container);
+static void wm_clean_table(wm_azure_table_t * table_config);
 
 static const char *AUTHENTICATION_OPTIONS_URL = "https://documentation.wazuh.com/current/azure/activity-services/prerequisites/credentials.html";
 
@@ -61,6 +66,8 @@ int wm_azure_read(const OS_XML *xml, xml_node **nodes, wmodule *module)
     wm_azure_api_t *api_config_prev = NULL;
     wm_azure_storage_t *storage = NULL;
     wm_azure_storage_t *storage_prev = NULL;
+    wm_azure_table_t *table_config = NULL;
+    wm_azure_table_t *table_config_prev = NULL;
 
     // Create module
 
@@ -195,6 +202,34 @@ int wm_azure_read(const OS_XML *xml, xml_node **nodes, wmodule *module)
                     storage->next = NULL;
                 } else {
                     azure->storage = storage = NULL;
+                }
+            }
+
+            OS_ClearNode(children);
+
+        } else if (!strcmp(nodes[i]->element, XML_TABLE)) {
+
+            if (table_config) {
+                os_calloc(1, sizeof(wm_azure_table_t), table_config->next);
+                table_config_prev = table_config;
+                table_config = table_config->next;
+            } else {
+                os_calloc(1, sizeof(wm_azure_table_t), table_config);
+                azure->table = table_config;
+            }
+
+            if (!(children = OS_GetElementsbyNode(xml, nodes[i]))) {
+                merror(XML_INVELEM, nodes[i]->element);
+                return OS_INVALID;
+            }
+
+            if (wm_azure_table_read(children, table_config) < 0) {
+                wm_clean_table(table_config);
+                if (table_config_prev) {
+                    table_config = table_config_prev;
+                    table_config->next = NULL;
+                } else {
+                    azure->table = table_config = NULL;
                 }
             }
 
@@ -655,6 +690,118 @@ void wm_clean_container(wm_azure_container_t * container) {
         free(container->time_offset);
 
     free(container);
+}
+
+int wm_azure_table_read(XML_NODE nodes, wm_azure_table_t * table_config) {
+
+    int i = 0;
+
+    table_config->sas_url = NULL;
+    table_config->auth_path = NULL;
+    table_config->tag = NULL;
+    table_config->table_name = NULL;
+    table_config->query = NULL;
+    table_config->time_offset = NULL;
+
+    for (i = 0; nodes[i]; i++) {
+
+        if (!nodes[i]->element) {
+            merror(XML_ELEMNULL);
+            return OS_INVALID;
+
+        } else if (!nodes[i]->content) {
+            merror(XML_VALUENULL, nodes[i]->element);
+            return OS_INVALID;
+
+        } else if (!strcmp(nodes[i]->element, XML_SAS_URL)) {
+            if (*nodes[i]->content != '\0')
+                os_strdup(nodes[i]->content, table_config->sas_url);
+        } else if (!strcmp(nodes[i]->element, XML_AUTH_PATH)) {
+            if (*nodes[i]->content != '\0')
+                os_strdup(nodes[i]->content, table_config->auth_path);
+        } else if (!strcmp(nodes[i]->element, XML_TAG)) {
+            if (*nodes[i]->content != '\0')
+                os_strdup(nodes[i]->content, table_config->tag);
+        } else if (!strcmp(nodes[i]->element, XML_TABLE_NAME)) {
+            if (*nodes[i]->content != '\0')
+                os_strdup(nodes[i]->content, table_config->table_name);
+        } else if (!strcmp(nodes[i]->element, XML_REQUEST_QUERY)) {
+            if (*nodes[i]->content != '\0')
+                os_strdup(nodes[i]->content, table_config->query);
+        } else if (!strcmp(nodes[i]->element, XML_TIME_OFFSET)) {
+            char *endptr;
+            unsigned int offset = strtoul(nodes[i]->content, &endptr, 0);
+
+            if (offset <= 0 || offset >= UINT_MAX) {
+                merror("At module '%s': Invalid time offset.", WM_AZURE_CONTEXT.name);
+                return OS_INVALID;
+            }
+
+            if (*endptr != 'm' && *endptr != 'h' && *endptr != 'd') {
+                merror("At module '%s': Invalid time offset: It should be specified minutes, hours or days.", WM_AZURE_CONTEXT.name);
+                return OS_INVALID;
+            }
+
+            os_strdup(nodes[i]->content, table_config->time_offset);
+
+        } else if (!strcmp(nodes[i]->element, XML_TIMEOUT)) {
+            table_config->timeout = atol(nodes[i]->content);
+
+            if (table_config->timeout <= 0 || table_config->timeout >= UINT_MAX) {
+                merror("At module '%s': Invalid timeout.", WM_AZURE_CONTEXT.name);
+                return OS_INVALID;
+            }
+        } else {
+            merror(XML_INVELEM, nodes[i]->element);
+            return OS_INVALID;
+        }
+    }
+
+    /* Validation process */
+    if (!table_config->auth_path && !table_config->sas_url) {
+        merror("At module '%s': No authentication method provided. Skipping block...", WM_AZURE_CONTEXT.name);
+        return OS_INVALID;
+    }
+
+    if (!table_config->tag) {
+        minfo("At module '%s': No table tag defined. Setting it randomly...", WM_AZURE_CONTEXT.name);
+        int random_id = os_random();
+        char * rtag;
+
+        os_calloc(OS_SIZE_128, sizeof(char), rtag);
+
+        if (random_id < 0)
+            random_id = -random_id;
+
+        snprintf(rtag, OS_SIZE_128, "table_%d", random_id);
+        os_strdup(rtag, table_config->tag);
+        free(rtag);
+    }
+
+    if (!table_config->table_name) {
+        merror("At module '%s': No table name defined. Skipping block...", WM_AZURE_CONTEXT.name);
+        return OS_INVALID;
+    }
+
+    return 0;
+}
+
+void wm_clean_table(wm_azure_table_t * table_config) {
+
+    if (table_config->sas_url)
+        free(table_config->sas_url);
+    if (table_config->auth_path)
+        free(table_config->auth_path);
+    if (table_config->tag)
+        free(table_config->tag);
+    if (table_config->table_name)
+        free(table_config->table_name);
+    if (table_config->query)
+        free(table_config->query);
+    if (table_config->time_offset)
+        free(table_config->time_offset);
+
+    free(table_config);
 }
 
 #endif

@@ -24,6 +24,7 @@ from db.orm import check_database_integrity
 from azure_services.analytics import start_log_analytics
 from azure_services.graph import start_graph
 from azure_services.storage import start_storage
+from azure_services.table import start_table
 
 if __name__ == '__main__':
     args = get_script_arguments()
@@ -38,8 +39,10 @@ if __name__ == '__main__':
         start_graph(args)
     elif args.storage:
         start_storage(args)
+    elif args.table:
+        start_table(args)
     else:
         logging.error(
-            'No valid API was specified. Please use "graph", "log_analytics" or "storage".'
+            'No valid API was specified. Please use "graph", "log_analytics", "storage" or "table".'
         )
         sys.exit(1)

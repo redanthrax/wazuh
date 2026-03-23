@@ -17,6 +17,7 @@
 
 #define LOG_ANALYTICS   0
 #define GRAPHS          1
+#define TABLES          2
 
 #define WM_AZURE_DEF_TIMEOUT 3600
 
@@ -67,12 +68,24 @@ typedef struct wm_azure_storage_t {
     struct wm_azure_storage_t *next;
 } wm_azure_storage_t;
 
+typedef struct wm_azure_table_t {
+    char * sas_url;         // SAS URL for table access
+    char * auth_path;       // Authentication file with SAS URL
+    char * tag;             // Table tag
+    char * table_name;      // Table name
+    char * query;           // OData filter query
+    char * time_offset;     // Offset to look for logs (minutes, hours, days)
+    unsigned int timeout;   // Timeout for a single request
+    struct wm_azure_table_t *next;
+} wm_azure_table_t;
+
 typedef struct wm_azure_t {
     unsigned int timeout;           // Default execution time limit (seconds)
     wm_azure_flags_t flags;           // Default flags
     wm_azure_state_t state;           // Running state
     wm_azure_api_t *api_config;     // Log Analytics and Graphs (linked list)
     wm_azure_storage_t *storage;    // Storage (linked list)
+    wm_azure_table_t *table;        // Table Storage (linked list)
     sched_scan_config scan_config;  // Scheduling configuration
 } wm_azure_t;
 
